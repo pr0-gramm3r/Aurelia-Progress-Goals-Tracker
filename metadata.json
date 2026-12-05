@@ -1,0 +1,6 @@
+{
+  "name": "Aurelia — Progress & Goals Tracker",
+  "description": "A glassmorphic multi-page progress tracker with interactive analytics, weekly/monthly/yearly targets, to-do management, private notes vault, aura lighting, and 3D particles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
