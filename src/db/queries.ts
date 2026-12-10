@@ -7,7 +7,7 @@ import {
   todos,
   users,
 } from './schema.ts';
-import { buildSeedInputs, getTodayISO } from '../lib/seed-data.ts';
+import { getTodayISO } from '../lib/seed-data.ts';
 import type {
   ActivityDay,
   NoteCategory,
@@ -106,69 +106,6 @@ export async function getOrCreateUser(params: {
   }
 }
 
-async function seedNewUserWorkspace(userId: number) {
-  const seeds = buildSeedInputs();
-
-  const insertedTargets = await db
-    .insert(targets)
-    .values(
-      seeds.targets.map((t) => ({
-        userId,
-        title: t.title,
-        description: t.description,
-        timeframe: t.timeframe,
-        category: t.category,
-        currentValue: t.currentValue,
-        targetValue: t.targetValue,
-        unit: t.unit,
-        deadline: t.deadline,
-        achieved: t.achieved,
-        achievedAt: t.achieved ? new Date() : null,
-      }))
-    )
-    .returning();
-
-  await db.insert(todos).values(
-    seeds.todos.map((t) => ({
-      userId,
-      title: t.title,
-      notes: t.notes,
-      completed: t.completed,
-      completedAt: t.completed ? new Date() : null,
-      priority: t.priority,
-      category: t.category,
-      dueDate: t.dueDate,
-      linkedTargetId:
-        typeof t.linkedTargetIndex === 'number'
-          ? insertedTargets[t.linkedTargetIndex]?.id ?? null
-          : null,
-    }))
-  );
-
-  await db.insert(privateNotes).values(
-    seeds.notes.map((n) => ({
-      userId,
-      title: n.title,
-      content: n.content,
-      category: n.category,
-      pinned: n.pinned,
-    }))
-  );
-
-  await db
-    .insert(activityLogs)
-    .values(
-      seeds.activity.map((a) => ({
-        userId,
-        date: a.date,
-        tasksCompleted: a.tasksCompleted,
-        targetUpdates: a.targetUpdates,
-        focusMinutes: a.focusMinutes,
-      }))
-    )
-    .onConflictDoNothing();
-}
-
 export async function recordDailyActivity(
   userId: number,
   deltas: { tasksDelta?: number; targetDelta?: number; focusDelta?: number }
@@ -226,49 +163,6 @@ export async function getWorkspaceData(userId: number): Promise<WorkspaceData> {
           .where(eq(activityLogs.userId, userId))
           .orderBy(asc(activityLogs.date)),
       ]);
-
-    if (
-      existingTargets.length === 0 &&
-      existingTodos.length === 0 &&
-      existingNotes.length === 0 &&
-      existingActivity.length === 0
-    ) {
-      await seedNewUserWorkspace(userId);
-      const [seededTargets, seededTodos, seededNotes, seededActivity] =
-        await Promise.all([
-          db
-            .select()
-            .from(targets)
-            .where(eq(targets.userId, userId))
-            .orderBy(desc(targets.createdAt)),
-          db
-            .select()
-            .from(todos)
-            .where(eq(todos.userId, userId))
-            .orderBy(
-              asc(todos.completed),
-              asc(todos.dueDate),
-              desc(todos.createdAt)
-            ),
-          db
-            .select()
-            .from(privateNotes)
-            .where(eq(privateNotes.userId, userId))
-            .orderBy(desc(privateNotes.pinned), desc(privateNotes.updatedAt)),
-          db
-            .select()
-            .from(activityLogs)
-            .where(eq(activityLogs.userId, userId))
-            .orderBy(asc(activityLogs.date)),
-        ]);
-
-      return {
-        targets: seededTargets.map(serializeTarget),
-        todos: seededTodos.map(serializeTodo),
-        notes: seededNotes.map(serializeNote),
-        activity: seededActivity.map(serializeActivity),
-      };
-    }
 
     return {
       targets: existingTargets.map(serializeTarget),

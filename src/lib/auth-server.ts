@@ -1,4 +1,3 @@
-import { NextRequest } from 'next/server';
 import { adminAuth } from './firebase-admin.ts';
 import { getOrCreateUser } from '../db/queries.ts';
 
@@ -11,7 +10,7 @@ export interface AuthenticatedDbUser {
 }
 
 export async function authenticateRequest(
-  req: NextRequest
+  req: Request
 ): Promise<AuthenticatedDbUser | null> {
   const authHeader = req.headers.get('authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
