@@ -1,5 +1,3 @@
-"use server";
-
 import { authenticateRequest } from '../../src/lib/auth-server.ts';
 import { createTodo } from '../../src/db/queries.ts';
 import type { TodoCategory, TodoPriority } from '../../src/lib/types.ts';

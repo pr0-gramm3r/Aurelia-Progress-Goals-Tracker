@@ -1,5 +1,3 @@
-"use server";
-
 import { authenticateRequest } from '../../src/lib/auth-server.ts';
 import { createPrivateNote } from '../../src/db/queries.ts';
 import type { NoteCategory } from '../../src/lib/types.ts';
