@@ -4,6 +4,16 @@ import { authenticateRequest } from '../../src/lib/auth-server.ts';
 import { createTarget } from '../../src/db/queries.ts';
 import type { TargetCategory, Timeframe } from '../../src/lib/types.ts';
 
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: corsHeaders });
+}
+
 const VALID_TIMEFRAMES: Timeframe[] = ['week', 'month', 'year'];
 const VALID_CATEGORIES: TargetCategory[] = [
   'Career',
@@ -16,7 +26,7 @@ const VALID_CATEGORIES: TargetCategory[] = [
 export async function POST(req: Request) {
   const user = await authenticateRequest(req);
   if (!user) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    return Response.json({ error: 'Unauthorized' }, { status: 401, headers: corsHeaders });
   }
 
   try {
@@ -25,7 +35,7 @@ export async function POST(req: Request) {
     if (!title || title.length > 160) {
       return Response.json(
         { error: 'Target title is required and must be under 160 characters.' },
-        { status: 400 }
+        { status: 400, headers: corsHeaders }
       );
     }
 
@@ -41,7 +51,7 @@ export async function POST(req: Request) {
     if (!Number.isFinite(targetValue) || targetValue < 1) {
       return Response.json(
         { error: 'Target value must be a positive number.' },
-        { status: 400 }
+        { status: 400, headers: corsHeaders }
       );
     }
 
@@ -61,10 +71,10 @@ export async function POST(req: Request) {
       deadline,
     });
 
-    return Response.json(created, { status: 201 });
+    return Response.json(created, { status: 201, headers: corsHeaders });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Failed to create target.';
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: message }, { status: 500, headers: corsHeaders });
   }
 }

@@ -2,6 +2,16 @@ import { authenticateRequest } from '../../../src/lib/auth-server.ts';
 import { deleteTodo, updateTodo } from '../../../src/db/queries.ts';
 import type { TodoCategory, TodoPriority } from '../../../src/lib/types.ts';
 
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: corsHeaders });
+}
+
 const VALID_PRIORITIES: TodoPriority[] = ['low', 'medium', 'high'];
 const VALID_CATEGORIES: TodoCategory[] = [
   'Career',
@@ -18,12 +28,12 @@ export async function PATCH(
 ) {
   const user = await authenticateRequest(req);
   if (!user) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    return Response.json({ error: 'Unauthorized' }, { status: 401, headers: corsHeaders });
   }
 
   const id = Number(params?.id);
   if (!Number.isInteger(id) || id <= 0) {
-    return Response.json({ error: 'Invalid task ID.' }, { status: 400 });
+    return Response.json({ error: 'Invalid task ID.' }, { status: 400, headers: corsHeaders });
   }
 
   try {
@@ -58,13 +68,13 @@ export async function PATCH(
 
     const updated = await updateTodo(user.id, id, payload);
     if (!updated) {
-      return Response.json({ error: 'Task not found.' }, { status: 404 });
+      return Response.json({ error: 'Task not found.' }, { status: 404, headers: corsHeaders });
     }
-    return Response.json(updated);
+    return Response.json(updated, { headers: corsHeaders });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Failed to update task.';
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: message }, { status: 500, headers: corsHeaders });
   }
 }
 
@@ -74,23 +84,23 @@ export async function DELETE(
 ) {
   const user = await authenticateRequest(req);
   if (!user) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    return Response.json({ error: 'Unauthorized' }, { status: 401, headers: corsHeaders });
   }
 
   const id = Number(params?.id);
   if (!Number.isInteger(id) || id <= 0) {
-    return Response.json({ error: 'Invalid task ID.' }, { status: 400 });
+    return Response.json({ error: 'Invalid task ID.' }, { status: 400, headers: corsHeaders });
   }
 
   try {
     const removed = await deleteTodo(user.id, id);
     if (!removed) {
-      return Response.json({ error: 'Task not found.' }, { status: 404 });
+      return Response.json({ error: 'Task not found.' }, { status: 404, headers: corsHeaders });
     }
-    return Response.json({ deleted: true, id });
+    return Response.json({ deleted: true, id }, { headers: corsHeaders });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Failed to delete task.';
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: message }, { status: 500, headers: corsHeaders });
   }
 }

@@ -4,6 +4,16 @@ import { authenticateRequest } from '../../src/lib/auth-server.ts';
 import { createPrivateNote } from '../../src/db/queries.ts';
 import type { NoteCategory } from '../../src/lib/types.ts';
 
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: corsHeaders });
+}
+
 const VALID_CATEGORIES: NoteCategory[] = [
   'Personal',
   'Strategy',
@@ -15,7 +25,7 @@ const VALID_CATEGORIES: NoteCategory[] = [
 export async function POST(req: Request) {
   const user = await authenticateRequest(req);
   if (!user) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    return Response.json({ error: 'Unauthorized' }, { status: 401, headers: corsHeaders });
   }
 
   try {
@@ -26,7 +36,7 @@ export async function POST(req: Request) {
     if (!title || title.length > 180) {
       return Response.json(
         { error: 'Note title is required and must be under 180 characters.' },
-        { status: 400 }
+        { status: 400, headers: corsHeaders }
       );
     }
 
@@ -41,10 +51,10 @@ export async function POST(req: Request) {
       pinned: Boolean(body.pinned),
     });
 
-    return Response.json(created, { status: 201 });
+    return Response.json(created, { status: 201, headers: corsHeaders });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Failed to create private note.';
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: message }, { status: 500, headers: corsHeaders });
   }
 }
