@@ -1,5 +1,15 @@
 import { loginWithNameAndPassword } from '../../../src/lib/auth-server.ts';
 
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: corsHeaders });
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -9,7 +19,7 @@ export async function POST(req: Request) {
     if (!name.trim() || !password) {
       return Response.json(
         { error: 'Please enter both your account name and password.' },
-        { status: 400 }
+        { status: 400, headers: corsHeaders }
       );
     }
 
@@ -20,7 +30,7 @@ export async function POST(req: Request) {
           error:
             'Account not found. Please sign in with "ayush" or "divyanshu".',
         },
-        { status: 401 }
+        { status: 401, headers: corsHeaders }
       );
     }
 
@@ -31,11 +41,11 @@ export async function POST(req: Request) {
           error:
             "Oops! That password didn't match. Give it another shot — you've got this!",
         },
-        { status: 401 }
+        { status: 401, headers: corsHeaders }
       );
     }
 
-    return Response.json(result);
+    return Response.json(result, { headers: corsHeaders });
   } catch (error) {
     console.error('Login error:', error);
     return Response.json(
@@ -43,7 +53,7 @@ export async function POST(req: Request) {
         error:
           'Unable to reach your workspace database right now. Please try again in a moment.',
       },
-      { status: 500 }
+      { status: 500, headers: corsHeaders }
     );
   }
 }
