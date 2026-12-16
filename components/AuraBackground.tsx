@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Animated, Dimensions, Platform, StyleSheet, View } from 'react-native';
-import Svg, { Circle, Defs, Line, Polygon, RadialGradient, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { Colors } from '@/src/constants/theme';
+import { ParticleAuraCanvas } from './ParticleAuraCanvas';
 
 export type AuraRouteKey = 'dashboard' | 'todos' | 'targets' | 'notes';
 
@@ -31,15 +32,6 @@ const ROUTE_PALETTES: Record<
   },
 };
 
-interface ParticleNode {
-  x: number;
-  y: number;
-  r: number;
-  color: string;
-  opacity: number;
-  isCrystal?: boolean;
-}
-
 export function AuraBackground({ route = 'dashboard' }: { route?: AuraRouteKey }) {
   const drift = useRef(new Animated.Value(0)).current;
   const { width, height } = Dimensions.get('window');
@@ -64,28 +56,6 @@ export function AuraBackground({ route = 'dashboard' }: { route?: AuraRouteKey }
     return () => loop.stop();
   }, [drift]);
 
-  const particles = useMemo<ParticleNode[]>(() => {
-    const colors = ['#60A5FA', '#2DD4BF', '#818CF8', '#38BDF8', '#C084FC'];
-    const nodes: ParticleNode[] = [];
-    // Deterministic pseudo-random constellation so layout stays calm & consistent
-    let seed = 42;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
-    for (let i = 0; i < 42; i++) {
-      nodes.push({
-        x: rand() * 400,
-        y: rand() * 820,
-        r: i % 5 === 0 ? 3.2 : 1.1 + rand() * 1.6,
-        color: colors[i % colors.length],
-        opacity: i % 5 === 0 ? 0.55 : 0.25 + rand() * 0.45,
-        isCrystal: i % 5 === 0,
-      });
-    }
-    return nodes;
-  }, []);
-
   const orb1TranslateX = drift.interpolate({
     inputRange: [0, 1],
     outputRange: [-20, 26],
@@ -102,11 +72,6 @@ export function AuraBackground({ route = 'dashboard' }: { route?: AuraRouteKey }
     inputRange: [0, 1],
     outputRange: [-12, 24],
   });
-
-  const crystalNodes = useMemo(
-    () => particles.filter((p) => p.isCrystal),
-    [particles]
-  );
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.container]}>
@@ -170,53 +135,8 @@ export function AuraBackground({ route = 'dashboard' }: { route?: AuraRouteKey }
         </Svg>
       </View>
 
-      {/* Stardust & Faceted Crystal Constellation */}
-      <Svg
-        width="100%"
-        height="100%"
-        viewBox="0 0 400 820"
-        preserveAspectRatio="xMidYMid slice"
-        style={StyleSheet.absoluteFill}
-      >
-        {crystalNodes.map((a, idx) =>
-          crystalNodes.slice(idx + 1).map((b, jdx) => {
-            const dist = Math.hypot(a.x - b.x, a.y - b.y);
-            if (dist > 155) return null;
-            return (
-              <Line
-                key={`line-${idx}-${jdx}`}
-                x1={a.x}
-                y1={a.y}
-                x2={b.x}
-                y2={b.y}
-                stroke={Colors.sky}
-                strokeOpacity={0.12}
-                strokeWidth={0.8}
-              />
-            );
-          })
-        )}
-
-        {particles.map((p, i) =>
-          p.isCrystal ? (
-            <Polygon
-              key={`crystal-${i}`}
-              points={`${p.x},${p.y - p.r * 1.4} ${p.x + p.r},${p.y} ${p.x},${p.y + p.r * 1.4} ${p.x - p.r},${p.y}`}
-              fill={p.color}
-              fillOpacity={p.opacity}
-            />
-          ) : (
-            <Circle
-              key={`dot-${i}`}
-              cx={p.x}
-              cy={p.y}
-              r={p.r}
-              fill={p.color}
-              fillOpacity={p.opacity}
-            />
-          )
-        )}
-      </Svg>
+      {/* 3D Stardust, Crystals & Constellation Layer */}
+      <ParticleAuraCanvas />
     </View>
   );
 }

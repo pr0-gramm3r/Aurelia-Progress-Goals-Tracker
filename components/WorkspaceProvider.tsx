@@ -7,19 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  createUserWithEmailAndPassword,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithCredential,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut as firebaseSignOut,
-  type User,
-} from 'firebase/auth';
-import { auth, googleAuthProvider } from '@/src/lib/firebase';
 import { getApiUrl } from '@/src/lib/api-client';
 import { getTodayISO } from '@/src/lib/seed-data';
 import type {
@@ -34,6 +22,14 @@ import type {
   TodoPriority,
   WorkspaceData,
 } from '@/src/lib/types';
+
+export interface AccountUser {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string | null;
+  photoUrl: string | null;
+}
 
 export interface HorizonStat {
   timeframe: Timeframe;
@@ -64,7 +60,7 @@ export interface ComputedStats {
 }
 
 interface WorkspaceContextValue {
-  user: User | null;
+  user: AccountUser | null;
   authReady: boolean;
   isLoadingData: boolean;
   error: string | null;
@@ -72,10 +68,11 @@ interface WorkspaceContextValue {
   authModalOpen: boolean;
   openAuthModal: () => void;
   closeAuthModal: () => void;
-  signInWithGooglePopup: () => Promise<void>;
-  signInWithGoogleIdToken: (idToken: string) => Promise<void>;
-  signInWithEmail: (email: string, password: string) => Promise<boolean>;
-  signUpWithEmail: (email: string, password: string) => Promise<boolean>;
+  signInWithName: (name: string, password: string) => Promise<boolean>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   targets: TargetItem[];
@@ -150,6 +147,7 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 const GUEST_STORAGE_KEY = 'aurelia_guest_workspace_v1';
+const AUTH_SESSION_KEY = 'aurelia_auth_session_v1';
 
 const EMPTY_WORKSPACE: WorkspaceData = {
   targets: [],
@@ -305,7 +303,7 @@ function bumpTodayActivity(
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AccountUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -348,23 +346,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setData(EMPTY_WORKSPACE);
   }, []);
 
-  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    const activeUser = auth.currentUser;
-    if (!activeUser) return {};
-    const freshToken = await activeUser.getIdToken();
-    tokenRef.current = freshToken;
+  const getAuthHeaders = useCallback((): Record<string, string> => {
+    const token = tokenRef.current;
+    if (!token) return {};
     return {
-      Authorization: `Bearer ${freshToken}`,
+      Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     };
   }, []);
 
-  const loadWorkspaceFromServer = useCallback(async (activeUser: User) => {
+  const loadWorkspaceFromServer = useCallback(async (token: string) => {
     setIsLoadingData(true);
     setError(null);
     try {
-      const token = await activeUser.getIdToken();
-      tokenRef.current = token;
       const res = await fetch(getApiUrl('/api/workspace'), {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -390,100 +384,128 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-      if (firebaseUser) {
-        void loadWorkspaceFromServer(firebaseUser);
-      } else {
-        tokenRef.current = null;
-        void loadGuestWorkspace();
+    let active = true;
+    const bootstrapSession = async () => {
+      try {
+        const raw = await AsyncStorage.getItem(AUTH_SESSION_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            token?: string;
+            user?: AccountUser;
+          };
+          if (parsed?.token) {
+            const meRes = await fetch(getApiUrl('/api/auth/me'), {
+              headers: { Authorization: `Bearer ${parsed.token}` },
+            });
+            if (meRes.ok) {
+              const payload = (await meRes.json()) as { user: AccountUser };
+              if (!active) return;
+              tokenRef.current = parsed.token;
+              setUser(payload.user);
+              setAuthReady(true);
+              await loadWorkspaceFromServer(parsed.token);
+              return;
+            }
+            await AsyncStorage.removeItem(AUTH_SESSION_KEY).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Fall back to guest mode if offline or invalid session
       }
-    });
-    return () => unsubscribe();
+      if (!active) return;
+      tokenRef.current = null;
+      setUser(null);
+      setAuthReady(true);
+      await loadGuestWorkspace();
+    };
+
+    void bootstrapSession();
+    return () => {
+      active = false;
+    };
   }, [loadWorkspaceFromServer, loadGuestWorkspace]);
 
   const refreshWorkspace = useCallback(async () => {
-    if (auth.currentUser) {
-      await loadWorkspaceFromServer(auth.currentUser);
+    if (tokenRef.current) {
+      await loadWorkspaceFromServer(tokenRef.current);
     } else {
       await loadGuestWorkspace();
     }
   }, [loadWorkspaceFromServer, loadGuestWorkspace]);
 
-  const signInWithGooglePopup = useCallback(async () => {
-    setError(null);
-    if (Platform.OS !== 'web') {
-      setAuthModalOpen(true);
-      return;
-    }
-    try {
-      await signInWithPopup(auth, googleAuthProvider);
-      setAuthModalOpen(false);
-    } catch (err) {
-      console.error('Google sign-in error:', err);
-      setError('Sign-in was cancelled or blocked by browser popup settings.');
-    }
-  }, []);
-
-  const signInWithGoogleIdToken = useCallback(async (idToken: string) => {
-    setError(null);
-    try {
-      const credential = GoogleAuthProvider.credential(idToken);
-      await signInWithCredential(auth, credential);
-      setAuthModalOpen(false);
-    } catch (err) {
-      console.error('Google credential sign-in error:', err);
-      setError(
-        err instanceof Error ? err.message : 'Unable to sign in with Google.'
-      );
-    }
-  }, []);
-
-  const signInWithEmail = useCallback(
-    async (email: string, password: string): Promise<boolean> => {
+  const signInWithName = useCallback(
+    async (name: string, password: string): Promise<boolean> => {
       setError(null);
       try {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        const res = await fetch(getApiUrl('/api/auth/login'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim(), password }),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok || !payload.token || !payload.user) {
+          throw new Error(payload.error || 'Invalid account name or password.');
+        }
+
+        tokenRef.current = payload.token;
+        setUser(payload.user as AccountUser);
+        await AsyncStorage.setItem(
+          AUTH_SESSION_KEY,
+          JSON.stringify({ token: payload.token, user: payload.user })
+        );
         setAuthModalOpen(false);
+        await loadWorkspaceFromServer(payload.token);
         return true;
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Invalid email or password.'
+          err instanceof Error ? err.message : 'Unable to sign in right now.'
         );
         return false;
       }
     },
-    []
+    [loadWorkspaceFromServer]
   );
 
-  const signUpWithEmail = useCallback(
-    async (email: string, password: string): Promise<boolean> => {
-      setError(null);
+  const changePassword = useCallback(
+    async (
+      currentPassword: string,
+      newPassword: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!tokenRef.current) {
+        return { ok: false, error: 'You must be signed in first.' };
+      }
       try {
-        await createUserWithEmailAndPassword(auth, email.trim(), password);
-        setAuthModalOpen(false);
-        return true;
+        const res = await fetch(getApiUrl('/api/auth/change-password'), {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: payload.error || 'Failed to update password.',
+          };
+        }
+        return { ok: true };
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Unable to create account.'
-        );
-        return false;
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Failed to update password.',
+        };
       }
     },
-    []
+    [getAuthHeaders]
   );
 
   const signOut = useCallback(async () => {
     setError(null);
-    try {
-      tokenRef.current = null;
-      await firebaseSignOut(auth);
-    } catch (err) {
-      console.error('Sign-out error:', err);
-      setError('Unable to sign out right now.');
-    }
-  }, []);
+    tokenRef.current = null;
+    setUser(null);
+    await AsyncStorage.removeItem(AUTH_SESSION_KEY).catch(() => undefined);
+    await loadGuestWorkspace();
+  }, [loadGuestWorkspace]);
 
   const clearError = useCallback(() => setError(null), []);
   const openAuthModal = useCallback(() => setAuthModalOpen(true), []);
@@ -502,7 +524,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deadline: string;
     }) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         const nextId = ++guestIdCounterRef.current + Date.now();
         const nowIso = new Date().toISOString();
         const achieved = input.currentValue >= input.targetValue;
@@ -522,7 +544,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl('/api/targets'), {
           method: 'POST',
           headers,
@@ -561,7 +583,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }>
     ) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         updateGuestWorkspace((prev) => {
           let bumped = false;
           const nextTargets = prev.targets.map((t) => {
@@ -607,7 +629,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl(`/api/targets/${id}`), {
           method: 'PATCH',
           headers,
@@ -642,7 +664,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const deleteTarget = useCallback(
     async (id: number) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         updateGuestWorkspace((prev) => ({
           ...prev,
           targets: prev.targets.filter((t) => t.id !== id),
@@ -654,7 +676,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl(`/api/targets/${id}`), {
           method: 'DELETE',
           headers,
@@ -688,7 +710,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       linkedTargetId: number | null;
     }) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         const nextId = ++guestIdCounterRef.current + Date.now();
         const created: TodoItem = {
           id: nextId,
@@ -705,7 +727,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl('/api/todos'), {
           method: 'POST',
           headers,
@@ -741,7 +763,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }>
     ) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         updateGuestWorkspace((prev) => {
           let taskDelta = 0;
           const nextTodos = prev.todos.map((td) => {
@@ -776,7 +798,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl(`/api/todos/${id}`), {
           method: 'PATCH',
           headers,
@@ -817,7 +839,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const deleteTodo = useCallback(
     async (id: number) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         updateGuestWorkspace((prev) => ({
           ...prev,
           todos: prev.todos.filter((t) => t.id !== id),
@@ -826,7 +848,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl(`/api/todos/${id}`), {
           method: 'DELETE',
           headers,
@@ -855,7 +877,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       pinned?: boolean;
     }): Promise<PrivateNoteItem | null> => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         const nextId = ++guestIdCounterRef.current + Date.now();
         const nowIso = new Date().toISOString();
         const created: PrivateNoteItem = {
@@ -875,7 +897,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl('/api/notes'), {
           method: 'POST',
           headers,
@@ -912,7 +934,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }>
     ) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         updateGuestWorkspace((prev) => ({
           ...prev,
           notes: prev.notes.map((n) =>
@@ -929,7 +951,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl(`/api/notes/${id}`), {
           method: 'PATCH',
           headers,
@@ -956,7 +978,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const deleteNote = useCallback(
     async (id: number) => {
       setError(null);
-      if (!auth.currentUser) {
+      if (!tokenRef.current) {
         updateGuestWorkspace((prev) => ({
           ...prev,
           notes: prev.notes.filter((n) => n.id !== id),
@@ -965,7 +987,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        const headers = await getAuthHeaders();
+        const headers = getAuthHeaders();
         const res = await fetch(getApiUrl(`/api/notes/${id}`), {
           method: 'DELETE',
           headers,
@@ -999,10 +1021,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       authModalOpen,
       openAuthModal,
       closeAuthModal,
-      signInWithGooglePopup,
-      signInWithGoogleIdToken,
-      signInWithEmail,
-      signUpWithEmail,
+      signInWithName,
+      changePassword,
       signOut,
       refreshWorkspace,
       targets: data.targets,
@@ -1029,10 +1049,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       authModalOpen,
       openAuthModal,
       closeAuthModal,
-      signInWithGooglePopup,
-      signInWithGoogleIdToken,
-      signInWithEmail,
-      signUpWithEmail,
+      signInWithName,
+      changePassword,
       signOut,
       refreshWorkspace,
       data,

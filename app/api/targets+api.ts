@@ -1,3 +1,5 @@
+"use server";
+
 import { authenticateRequest } from '../../src/lib/auth-server.ts';
 import { createTarget } from '../../src/db/queries.ts';
 import type { TargetCategory, Timeframe } from '../../src/lib/types.ts';

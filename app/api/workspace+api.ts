@@ -1,3 +1,5 @@
+"use server";
+
 import { authenticateRequest } from '../../src/lib/auth-server.ts';
 import { getWorkspaceData } from '../../src/db/queries.ts';
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,68 +10,105 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
-import * as Google from 'expo-auth-session/providers/google';
-import { LogIn, LogOut, Shield, UserCheck, X } from 'lucide-react-native';
+import { KeyRound, LogOut, Shield, UserCheck, X } from 'lucide-react-native';
 import { Colors, Fonts } from '@/src/constants/theme';
-import { firebaseOAuthClientId } from '@/src/lib/firebase';
 import { useWorkspace } from './WorkspaceProvider';
-
-WebBrowser.maybeCompleteAuthSession();
 
 export function AuthModal() {
   const {
     user,
     authModalOpen,
     closeAuthModal,
-    signInWithGooglePopup,
-    signInWithGoogleIdToken,
-    signInWithEmail,
-    signUpWithEmail,
+    signInWithName,
+    changePassword,
     signOut,
     error,
     clearError,
   } = useWorkspace();
 
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [email, setEmail] = useState('');
+  // Sign-in state
+  const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
-    clientId: firebaseOAuthClientId,
-  });
+  // Change password state
+  const [showChangePw, setShowChangePw] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwFeedback, setPwFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
+  const [changingPw, setChangingPw] = useState(false);
 
-  useEffect(() => {
-    if (response?.type === 'success') {
-      const idToken = response.params?.id_token;
-      if (idToken) {
-        void signInWithGoogleIdToken(idToken);
-      }
-    }
-  }, [response, signInWithGoogleIdToken]);
-
-  const handleGooglePress = async () => {
+  const handleLoginSubmit = async () => {
+    if (!name.trim() || !password || submitting) return;
     clearError();
-    if (Platform.OS === 'web') {
-      await signInWithGooglePopup();
-      return;
-    }
-    await promptAsync();
-  };
-
-  const handleEmailSubmit = async () => {
-    if (!email.trim() || !password || submitting) return;
     setSubmitting(true);
     try {
-      if (mode === 'signin') {
-        await signInWithEmail(email, password);
-      } else {
-        await signUpWithEmail(email, password);
+      const ok = await signInWithName(name, password);
+      if (ok) {
+        setPassword('');
       }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleChangePassword = async () => {
+    if (changingPw) return;
+    setPwFeedback(null);
+
+    if (!currentPassword || !newPassword) {
+      setPwFeedback({
+        type: 'error',
+        text: 'Please fill in your current and new password.',
+      });
+      return;
+    }
+    if (newPassword.length < 4) {
+      setPwFeedback({
+        type: 'error',
+        text: 'New password must be at least 4 characters.',
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwFeedback({
+        type: 'error',
+        text: 'New passwords do not match.',
+      });
+      return;
+    }
+
+    setChangingPw(true);
+    try {
+      const res = await changePassword(currentPassword, newPassword);
+      if (!res.ok) {
+        setPwFeedback({
+          type: 'error',
+          text: res.error || 'Could not update password.',
+        });
+      } else {
+        setPwFeedback({
+          type: 'success',
+          text: 'Password updated successfully.',
+        });
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+      }
+    } finally {
+      setChangingPw(false);
+    }
+  };
+
+  const handleClose = () => {
+    setPwFeedback(null);
+    setShowChangePw(false);
+    clearError();
+    closeAuthModal();
   };
 
   return (
@@ -79,7 +116,7 @@ export function AuthModal() {
       visible={authModalOpen}
       transparent
       animationType="fade"
-      onRequestClose={closeAuthModal}
+      onRequestClose={handleClose}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -92,7 +129,7 @@ export function AuthModal() {
               <Text style={styles.title}>Aurelia Account</Text>
             </View>
             <Pressable
-              onPress={closeAuthModal}
+              onPress={handleClose}
               accessibilityLabel="Close account modal"
               style={styles.closeBtn}
             >
@@ -112,20 +149,112 @@ export function AuthModal() {
                 <UserCheck size={20} color={Colors.teal} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.accountName} numberOfLines={1}>
-                    {user.displayName || 'Personal Account'}
+                    {user.displayName || user.uid}
                   </Text>
                   <Text style={styles.accountEmail} numberOfLines={1}>
-                    {user.email}
+                    Account ID: @{user.uid}
                   </Text>
                 </View>
               </View>
+
               <Text style={styles.caption}>
-                Synced with Firebase Authentication and your PostgreSQL workspace.
+                All targets, tasks, and private notes are saved to @{user.uid}
+                &apos;s PostgreSQL workspace.
               </Text>
+
+              {!showChangePw ? (
+                <Pressable
+                  onPress={() => {
+                    setPwFeedback(null);
+                    setShowChangePw(true);
+                  }}
+                  style={styles.secondaryActionBtn}
+                >
+                  <KeyRound size={15} color={Colors.sky} />
+                  <Text style={styles.secondaryActionText}>
+                    Change Password
+                  </Text>
+                </Pressable>
+              ) : (
+                <View style={styles.changePwBox}>
+                  <View style={styles.changePwHeader}>
+                    <Text style={styles.changePwTitle}>Change Password</Text>
+                    <Pressable
+                      onPress={() => {
+                        setShowChangePw(false);
+                        setPwFeedback(null);
+                      }}
+                    >
+                      <Text style={styles.cancelLink}>Cancel</Text>
+                    </Pressable>
+                  </View>
+
+                  {pwFeedback ? (
+                    <View
+                      style={
+                        pwFeedback.type === 'error'
+                          ? styles.errorBox
+                          : styles.successBox
+                      }
+                    >
+                      <Text
+                        style={
+                          pwFeedback.type === 'error'
+                            ? styles.errorText
+                            : styles.successText
+                        }
+                      >
+                        {pwFeedback.text}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  <TextInput
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                    placeholder="Current password"
+                    placeholderTextColor={Colors.textDim}
+                    secureTextEntry
+                    style={styles.input}
+                  />
+                  <TextInput
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                    placeholder="New password"
+                    placeholderTextColor={Colors.textDim}
+                    secureTextEntry
+                    style={styles.input}
+                  />
+                  <TextInput
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    placeholder="Confirm new password"
+                    placeholderTextColor={Colors.textDim}
+                    secureTextEntry
+                    style={styles.input}
+                  />
+
+                  <Pressable
+                    onPress={() => void handleChangePassword()}
+                    disabled={changingPw}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      (pressed || changingPw) && { opacity: 0.75 },
+                    ]}
+                  >
+                    {changingPw ? (
+                      <ActivityIndicator size="small" color={Colors.slate950} />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Update Password</Text>
+                    )}
+                  </Pressable>
+                </View>
+              )}
+
               <Pressable
                 onPress={() => {
                   void signOut();
-                  closeAuthModal();
+                  handleClose();
                 }}
                 style={styles.signOutBtn}
               >
@@ -136,70 +265,44 @@ export function AuthModal() {
           ) : (
             <View style={styles.form}>
               <Text style={styles.caption}>
-                Sign in to sync targets, tasks, and private notes across web and
-                mobile.
+                Sign in with your personal account name and password.
               </Text>
 
-              <Pressable
-                onPress={() => void handleGooglePress()}
-                disabled={Platform.OS !== 'web' && !request}
-                style={({ pressed }) => [
-                  styles.googleBtn,
-                  pressed && { opacity: 0.85 },
-                ]}
-              >
-                <LogIn size={16} color={Colors.slate950} />
-                <Text style={styles.googleBtnText}>Continue with Google</Text>
-              </Pressable>
-
-              <View style={styles.orRow}>
-                <View style={styles.orLine} />
-                <Text style={styles.orText}>or with email</Text>
-                <View style={styles.orLine} />
-              </View>
-
-              <View style={styles.modeSwitch}>
-                <Pressable
-                  onPress={() => setMode('signin')}
-                  style={[
-                    styles.modeTab,
-                    mode === 'signin' && styles.modeTabActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.modeTabText,
-                      mode === 'signin' && styles.modeTabTextActive,
-                    ]}
-                  >
-                    Sign In
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setMode('signup')}
-                  style={[
-                    styles.modeTab,
-                    mode === 'signup' && styles.modeTabActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.modeTabText,
-                      mode === 'signup' && styles.modeTabTextActive,
-                    ]}
-                  >
-                    Create Account
-                  </Text>
-                </Pressable>
+              <View style={styles.quickPickRow}>
+                {(['ayush', 'divyanshu'] as const).map((acct) => {
+                  const active = name.trim().toLowerCase() === acct;
+                  return (
+                    <Pressable
+                      key={acct}
+                      onPress={() => {
+                        clearError();
+                        setName(acct);
+                      }}
+                      style={[
+                        styles.quickPickChip,
+                        active && styles.quickPickChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.quickPickText,
+                          active && styles.quickPickTextActive,
+                        ]}
+                      >
+                        {acct.charAt(0).toUpperCase() + acct.slice(1)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
 
               <TextInput
-                value={email}
-                onChangeText={setEmail}
-                placeholder="Email address"
+                value={name}
+                onChangeText={setName}
+                placeholder="Name (ayush or divyanshu)"
                 placeholderTextColor={Colors.textDim}
                 autoCapitalize="none"
-                keyboardType="email-address"
+                autoCorrect={false}
                 style={styles.input}
               />
               <TextInput
@@ -208,23 +311,25 @@ export function AuthModal() {
                 placeholder="Password"
                 placeholderTextColor={Colors.textDim}
                 secureTextEntry
+                onSubmitEditing={() => void handleLoginSubmit()}
                 style={styles.input}
               />
 
               <Pressable
-                onPress={() => void handleEmailSubmit()}
-                disabled={submitting}
+                onPress={() => void handleLoginSubmit()}
+                disabled={submitting || !name.trim() || !password}
                 style={({ pressed }) => [
                   styles.primaryBtn,
-                  (pressed || submitting) && { opacity: 0.75 },
+                  (!name.trim() || !password || submitting) && {
+                    opacity: 0.6,
+                  },
+                  pressed && { opacity: 0.85 },
                 ]}
               >
                 {submitting ? (
                   <ActivityIndicator size="small" color={Colors.slate950} />
                 ) : (
-                  <Text style={styles.primaryBtnText}>
-                    {mode === 'signin' ? 'Sign In' : 'Create Account'}
-                  </Text>
+                  <Text style={styles.primaryBtnText}>Sign In</Text>
                 )}
               </Pressable>
             </View>
@@ -285,15 +390,27 @@ const styles = StyleSheet.create({
     borderColor: Colors.roseBorder,
     borderRadius: 12,
     padding: 12,
-    marginBottom: 12,
+    marginBottom: 8,
   },
   errorText: {
     fontFamily: Fonts.sans,
     fontSize: 12,
     color: '#FFE4E6',
   },
+  successBox: {
+    backgroundColor: 'rgba(20, 184, 166, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.35)',
+    borderRadius: 12,
+    padding: 12,
+  },
+  successText: {
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    color: '#CCFBF1',
+  },
   signedInBox: {
-    gap: 14,
+    gap: 12,
   },
   accountBadge: {
     flexDirection: 'row',
@@ -311,10 +428,49 @@ const styles = StyleSheet.create({
     color: Colors.text,
   },
   accountEmail: {
-    fontFamily: Fonts.sans,
+    fontFamily: Fonts.mono,
+    fontSize: 12,
+    color: Colors.teal,
+    marginTop: 2,
+  },
+  secondaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.30)',
+    backgroundColor: 'rgba(56, 189, 248, 0.10)',
+    paddingVertical: 11,
+  },
+  secondaryActionText: {
+    fontFamily: Fonts.sansSemiBold,
+    fontSize: 13,
+    color: Colors.sky,
+  },
+  changePwBox: {
+    gap: 10,
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.glassBorder,
+    padding: 14,
+  },
+  changePwHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  changePwTitle: {
+    fontFamily: Fonts.sansSemiBold,
+    fontSize: 14,
+    color: Colors.text,
+  },
+  cancelLink: {
+    fontFamily: Fonts.sansMedium,
     fontSize: 12,
     color: Colors.textMuted,
-    marginTop: 2,
   },
   signOutBtn: {
     flexDirection: 'row',
@@ -335,61 +491,30 @@ const styles = StyleSheet.create({
   form: {
     gap: 12,
   },
-  googleBtn: {
+  quickPickRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 8,
-    backgroundColor: Colors.sky,
-    borderRadius: 12,
-    paddingVertical: 12,
-    marginTop: 4,
   },
-  googleBtnText: {
-    fontFamily: Fonts.sansSemiBold,
-    fontSize: 14,
-    color: Colors.slate950,
-  },
-  orRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginVertical: 2,
-  },
-  orLine: {
+  quickPickChip: {
     flex: 1,
-    height: 1,
-    backgroundColor: Colors.divider,
-  },
-  orText: {
-    fontFamily: Fonts.sans,
-    fontSize: 11,
-    color: Colors.textDim,
-  },
-  modeSwitch: {
-    flexDirection: 'row',
-    backgroundColor: 'rgba(255,255,255,0.04)',
-    borderRadius: 10,
+    alignItems: 'center',
+    paddingVertical: 9,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: Colors.divider,
-    padding: 3,
+    borderColor: Colors.glassBorder,
+    backgroundColor: 'rgba(255,255,255,0.04)',
   },
-  modeTab: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignItems: 'center',
+  quickPickChipActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+    borderColor: Colors.sky,
   },
-  modeTabActive: {
-    backgroundColor: 'rgba(255,255,255,0.12)',
-  },
-  modeTabText: {
+  quickPickText: {
     fontFamily: Fonts.sansMedium,
-    fontSize: 12,
+    fontSize: 13,
     color: Colors.textMuted,
   },
-  modeTabTextActive: {
-    color: Colors.text,
+  quickPickTextActive: {
+    color: '#FFFFFF',
   },
   input: {
     backgroundColor: Colors.glassInput,
@@ -403,7 +528,7 @@ const styles = StyleSheet.create({
     color: Colors.text,
   },
   primaryBtn: {
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    backgroundColor: Colors.sky,
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
