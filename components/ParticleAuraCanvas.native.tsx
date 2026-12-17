@@ -69,17 +69,24 @@ export function ParticleAuraCanvas() {
 
   useEffect(() => {
     let raf = 0;
-    let last = Date.now();
+    let lastTick = Date.now();
+    let lastRender = lastTick;
     let elapsed = 0;
 
     const loop = () => {
       const now = Date.now();
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
+      const dt = Math.min(0.1, (now - lastTick) / 1000);
+      lastTick = now;
       elapsed += dt;
-      setTime(elapsed);
+
+      // Throttle to ~30fps so React Native UI & scroll stay silky smooth
+      if (now - lastRender >= 33) {
+        lastRender = now;
+        setTime(elapsed);
+      }
       raf = requestAnimationFrame(loop);
     };
+
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, []);
@@ -93,27 +100,27 @@ export function ParticleAuraCanvas() {
     };
 
     const starList: Star3D[] = [];
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 64; i++) {
       starList.push({
-        x: (rand() - 0.5) * 16,
+        x: (rand() - 0.5) * 14,
         y: (rand() - 0.5) * 24,
-        z: (rand() - 0.5) * 14,
-        r: 1.0 + rand() * 1.8,
+        z: (rand() - 0.5) * 10,
+        r: 1.4 + rand() * 2.0,
         color: palette[i % palette.length],
         phase: rand() * Math.PI * 2,
       });
     }
 
     const crystalList: Crystal3D[] = [];
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 16; i++) {
       crystalList.push({
-        x: (rand() - 0.5) * 12,
-        y: (rand() - 0.5) * 18,
-        z: (rand() - 0.5) * 9,
-        size: 0.42 + rand() * 0.45,
+        x: (rand() - 0.5) * 11,
+        y: (rand() - 0.5) * 19,
+        z: (rand() - 0.5) * 8,
+        size: 0.55 + rand() * 0.55,
         rx: rand() * Math.PI,
         ry: rand() * Math.PI,
-        speed: 0.35 + rand() * 0.45,
+        speed: 0.4 + rand() * 0.5,
         color: palette[i % palette.length],
       });
     }
@@ -121,48 +128,50 @@ export function ParticleAuraCanvas() {
     return { stars: starList, crystals: crystalList };
   }, []);
 
-  const cx = width / 2;
-  const cy = height / 2;
-  const fov = Math.min(width, height) * 0.9;
-  const camDist = 14;
-  const globalYaw = time * 0.06;
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const cx = safeW / 2;
+  const cy = safeH / 2;
+  const fov = Math.min(safeW, safeH) * 0.85;
+  const camDist = 13;
+  const globalYaw = time * 0.08;
 
   const projectedStars = stars.map((s) => {
-    const yBob = s.y + Math.sin(time * 0.6 + s.phase) * 0.25;
+    const yBob = s.y + Math.sin(time * 0.7 + s.phase) * 0.35;
     const [rx, ry, rz] = rotatePoint(s.x, yBob, s.z, 0.08, globalYaw);
     const depth = camDist + rz;
-    if (depth <= 1) return null;
+    if (depth <= 1.5) return null;
     const scale = fov / depth;
     return {
-      sx: cx + rx * scale * 0.08,
-      sy: cy + ry * scale * 0.08,
-      r: Math.max(0.7, s.r * (camDist / depth)),
-      opacity: Math.max(0.15, Math.min(0.85, 1.1 - depth / 22)),
+      sx: cx + rx * scale,
+      sy: cy + ry * scale,
+      r: Math.max(1.0, s.r * (camDist / depth)),
+      opacity: Math.max(0.25, Math.min(0.92, 1.2 - depth / 22)),
       color: s.color,
     };
   });
 
   const projectedCrystals = crystals.map((c) => {
-    const bobY = c.y + Math.sin(time * c.speed + c.rx) * 0.35;
-    const [wx, wy, wz] = rotatePoint(c.x, bobY, c.z, 0.05, globalYaw * 0.8);
+    const bobY = c.y + Math.sin(time * c.speed + c.rx) * 0.45;
+    const [wx, wy, wz] = rotatePoint(c.x, bobY, c.z, 0.06, globalYaw * 0.85);
     const depth = camDist + wz;
     const scale = fov / Math.max(2, depth);
-    const screenX = cx + wx * scale * 0.08;
-    const screenY = cy + wy * scale * 0.08;
+    const screenX = cx + wx * scale;
+    const screenY = cy + wy * scale;
 
     const verts2d = OCTA_VERTICES.map(([vx, vy, vz]) => {
       const [px, py, pz] = rotatePoint(
         vx * c.size,
         vy * c.size,
         vz * c.size,
-        c.rx + time * c.speed * 0.55,
-        c.ry + time * c.speed * 0.75
+        c.rx + time * c.speed * 0.65,
+        c.ry + time * c.speed * 0.85
       );
       const pDepth = depth + pz;
       const pScale = fov / Math.max(2, pDepth);
       return [
-        screenX + px * pScale * 0.08,
-        screenY + py * pScale * 0.08,
+        cx + (wx + px) * pScale,
+        cy + (wy + py) * pScale,
         pz,
       ] as const;
     });
@@ -174,7 +183,7 @@ export function ParticleAuraCanvas() {
       const avgZ = (va[2] + vb[2] + vd[2]) / 3;
       return {
         points: `${va[0].toFixed(1)},${va[1].toFixed(1)} ${vb[0].toFixed(1)},${vb[1].toFixed(1)} ${vd[0].toFixed(1)},${vd[1].toFixed(1)}`,
-        opacity: avgZ < 0 ? 0.42 : 0.18,
+        opacity: avgZ < 0 ? 0.5 : 0.22,
         key: `f-${faceIdx}`,
       };
     });
@@ -192,15 +201,15 @@ export function ParticleAuraCanvas() {
 
   return (
     <Svg
-      width={width}
-      height={height}
+      width={safeW}
+      height={safeH}
       pointerEvents="none"
       style={StyleSheet.absoluteFill}
     >
       {projectedCrystals.map((a, i) =>
         projectedCrystals.slice(i + 1).map((b, j) => {
           const dist = Math.hypot(a.wx - b.wx, a.wy - b.wy, a.wz - b.wz);
-          if (dist > 6.8) return null;
+          if (dist > 7.5) return null;
           return (
             <Line
               key={`fil-${i}-${j}`}
@@ -209,8 +218,8 @@ export function ParticleAuraCanvas() {
               x2={b.screenX}
               y2={b.screenY}
               stroke={Colors.sky}
-              strokeOpacity={0.14}
-              strokeWidth={0.9}
+              strokeOpacity={0.18}
+              strokeWidth={1}
             />
           );
         })
@@ -237,8 +246,8 @@ export function ParticleAuraCanvas() {
             fill={c.color}
             fillOpacity={f.opacity}
             stroke={c.color}
-            strokeOpacity={0.55}
-            strokeWidth={0.7}
+            strokeOpacity={0.68}
+            strokeWidth={0.9}
           />
         ))
       )}
