@@ -566,6 +566,7 @@ export default function TodosScreen() {
                           {todo.priority} priority
                         </Text>{' '}
                         · Due {formatDateLabel(todo.dueDate)}
+                        {todo.ownerName ? ` · by ${todo.ownerName}` : ''}
                         {linkedTitle ? ` · Target: ${linkedTitle}` : ''}
                       </Text>
                     </View>

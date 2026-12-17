@@ -327,6 +327,7 @@ export default function DashboardScreen() {
                       {target.timeframe.charAt(0).toUpperCase() +
                         target.timeframe.slice(1)}
                       ly · {target.category}
+                      {target.ownerName ? ` · by ${target.ownerName}` : ''}
                     </Text>
                   </View>
                   <Text style={styles.achievementCount}>
@@ -393,6 +394,7 @@ export default function DashboardScreen() {
                     <Text style={styles.itemMeta}>
                       {todo.category} · {todo.priority} priority ·{' '}
                       {formatShortDate(todo.dueDate)}
+                      {todo.ownerName ? ` · by ${todo.ownerName}` : ''}
                     </Text>
                   </View>
                 </Pressable>

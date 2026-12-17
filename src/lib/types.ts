@@ -37,6 +37,7 @@ export interface TargetItem {
   achieved: boolean;
   achievedAt: string | null;
   createdAt: string;
+  ownerName?: string;
 }
 
 export interface TodoItem {
@@ -50,6 +51,7 @@ export interface TodoItem {
   dueDate: string; // YYYY-MM-DD
   linkedTargetId: number | null;
   createdAt: string;
+  ownerName?: string;
 }
 
 export interface PrivateNoteItem {

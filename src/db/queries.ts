@@ -21,7 +21,10 @@ import type {
   WorkspaceData,
 } from '../lib/types.ts';
 
-function serializeTarget(row: typeof targets.$inferSelect): TargetItem {
+function serializeTarget(
+  row: typeof targets.$inferSelect,
+  ownerName?: string | null
+): TargetItem {
   return {
     id: row.id,
     title: row.title,
@@ -35,10 +38,14 @@ function serializeTarget(row: typeof targets.$inferSelect): TargetItem {
     achieved: row.achieved,
     achievedAt: row.achievedAt ? row.achievedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
+    ownerName: ownerName ?? undefined,
   };
 }
 
-function serializeTodo(row: typeof todos.$inferSelect): TodoItem {
+function serializeTodo(
+  row: typeof todos.$inferSelect,
+  ownerName?: string | null
+): TodoItem {
   return {
     id: row.id,
     title: row.title,
@@ -50,6 +57,7 @@ function serializeTodo(row: typeof todos.$inferSelect): TodoItem {
     dueDate: row.dueDate,
     linkedTargetId: row.linkedTargetId,
     createdAt: row.createdAt.toISOString(),
+    ownerName: ownerName ?? undefined,
   };
 }
 
@@ -138,19 +146,35 @@ export async function recordDailyActivity(
   }
 }
 
+async function getUserLabel(userId: number): Promise<string | null> {
+  const [u] = await db
+    .select({ displayName: users.displayName, uid: users.uid })
+    .from(users)
+    .where(eq(users.id, userId));
+  return u ? u.displayName || u.uid : null;
+}
+
 export async function getWorkspaceData(userId: number): Promise<WorkspaceData> {
   try {
     const [existingTargets, existingTodos, existingNotes, existingActivity] =
       await Promise.all([
         db
-          .select()
+          .select({
+            target: targets,
+            displayName: users.displayName,
+            uid: users.uid,
+          })
           .from(targets)
-          .where(eq(targets.userId, userId))
+          .leftJoin(users, eq(targets.userId, users.id))
           .orderBy(desc(targets.createdAt)),
         db
-          .select()
+          .select({
+            todo: todos,
+            displayName: users.displayName,
+            uid: users.uid,
+          })
           .from(todos)
-          .where(eq(todos.userId, userId))
+          .leftJoin(users, eq(todos.userId, users.id))
           .orderBy(asc(todos.completed), asc(todos.dueDate), desc(todos.createdAt)),
         db
           .select()
@@ -160,15 +184,30 @@ export async function getWorkspaceData(userId: number): Promise<WorkspaceData> {
         db
           .select()
           .from(activityLogs)
-          .where(eq(activityLogs.userId, userId))
           .orderBy(asc(activityLogs.date)),
       ]);
 
+    const activityByDate = new Map<string, ActivityDay>();
+    for (const row of existingActivity) {
+      const existing = activityByDate.get(row.date);
+      if (!existing) {
+        activityByDate.set(row.date, serializeActivity(row));
+      } else {
+        existing.tasksCompleted += row.tasksCompleted;
+        existing.targetUpdates += row.targetUpdates;
+        existing.focusMinutes += row.focusMinutes;
+      }
+    }
+
     return {
-      targets: existingTargets.map(serializeTarget),
-      todos: existingTodos.map(serializeTodo),
+      targets: existingTargets.map((r) =>
+        serializeTarget(r.target, r.displayName || r.uid)
+      ),
+      todos: existingTodos.map((r) =>
+        serializeTodo(r.todo, r.displayName || r.uid)
+      ),
       notes: existingNotes.map(serializeNote),
-      activity: existingActivity.map(serializeActivity),
+      activity: Array.from(activityByDate.values()),
     };
   } catch (error) {
     console.error('Database query failed in getWorkspaceData:', error);
@@ -214,7 +253,8 @@ export async function createTarget(
       .returning();
 
     await recordDailyActivity(userId, { targetDelta: 1, focusDelta: 15 });
-    return serializeTarget(created);
+    const ownerName = await getUserLabel(userId);
+    return serializeTarget(created, ownerName);
   } catch (error) {
     console.error('Database query failed in createTarget:', error);
     throw new Error('Failed to create target.', { cause: error });
@@ -240,7 +280,7 @@ export async function updateTarget(
     const [existing] = await db
       .select()
       .from(targets)
-      .where(and(eq(targets.id, id), eq(targets.userId, userId)));
+      .where(eq(targets.id, id));
 
     if (!existing) return null;
 
@@ -289,25 +329,27 @@ export async function updateTarget(
         achieved: nextAchieved,
         achievedAt: nextAchieved ? existing.achievedAt ?? new Date() : null,
       })
-      .where(and(eq(targets.id, id), eq(targets.userId, userId)))
+      .where(eq(targets.id, id))
       .returning();
 
     if (nextCurrentValue > existing.currentValue || (nextAchieved && !existing.achieved)) {
       await recordDailyActivity(userId, { targetDelta: 1, focusDelta: 20 });
     }
 
-    return updated ? serializeTarget(updated) : null;
+    if (!updated) return null;
+    const ownerName = await getUserLabel(updated.userId);
+    return serializeTarget(updated, ownerName);
   } catch (error) {
     console.error('Database query failed in updateTarget:', error);
     throw new Error('Failed to update target.', { cause: error });
   }
 }
 
-export async function deleteTarget(userId: number, id: number): Promise<boolean> {
+export async function deleteTarget(_userId: number, id: number): Promise<boolean> {
   try {
     const deleted = await db
       .delete(targets)
-      .where(and(eq(targets.id, id), eq(targets.userId, userId)))
+      .where(eq(targets.id, id))
       .returning({ id: targets.id });
     return deleted.length > 0;
   } catch (error) {
@@ -342,7 +384,8 @@ export async function createTodo(
       })
       .returning();
 
-    return serializeTodo(created);
+    const ownerName = await getUserLabel(userId);
+    return serializeTodo(created, ownerName);
   } catch (error) {
     console.error('Database query failed in createTodo:', error);
     throw new Error('Failed to create task.', { cause: error });
@@ -366,7 +409,7 @@ export async function updateTodo(
     const [existing] = await db
       .select()
       .from(todos)
-      .where(and(eq(todos.id, id), eq(todos.userId, userId)));
+      .where(eq(todos.id, id));
 
     if (!existing) return null;
 
@@ -388,7 +431,7 @@ export async function updateTodo(
             ? input.linkedTargetId
             : existing.linkedTargetId,
       })
-      .where(and(eq(todos.id, id), eq(todos.userId, userId)))
+      .where(eq(todos.id, id))
       .returning();
 
     if (nextCompleted !== existing.completed) {
@@ -398,18 +441,20 @@ export async function updateTodo(
       });
     }
 
-    return updated ? serializeTodo(updated) : null;
+    if (!updated) return null;
+    const ownerName = await getUserLabel(updated.userId);
+    return serializeTodo(updated, ownerName);
   } catch (error) {
     console.error('Database query failed in updateTodo:', error);
     throw new Error('Failed to update task.', { cause: error });
   }
 }
 
-export async function deleteTodo(userId: number, id: number): Promise<boolean> {
+export async function deleteTodo(_userId: number, id: number): Promise<boolean> {
   try {
     const deleted = await db
       .delete(todos)
-      .where(and(eq(todos.id, id), eq(todos.userId, userId)))
+      .where(eq(todos.id, id))
       .returning({ id: todos.id });
     return deleted.length > 0;
   } catch (error) {

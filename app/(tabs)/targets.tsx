@@ -574,6 +574,7 @@ export default function TargetsScreen() {
                           target.timeframe.slice(1)}
                         ly · {target.category} · Due{' '}
                         {formatDateLabel(target.deadline)}
+                        {target.ownerName ? ` · by ${target.ownerName}` : ''}
                         {target.achieved ? (
                           <Text style={{ color: Colors.teal }}> · Achieved</Text>
                         ) : null}
